@@ -2,7 +2,9 @@
 
 namespace Database\Seeders;
 
+use App\Models\Category;
 use App\Models\Game;
+use App\Models\Platform;
 use Illuminate\Database\Seeder;
 
 class GameSeeder extends Seeder
@@ -18,7 +20,7 @@ class GameSeeder extends Seeder
             'release_year' => 2015,
             'rating' => 4.8,
             'playtime_hours' => 100,
-            'cover_url' => 'https://via.assets.so/game.png?id=1&q=95&w=300&h=450&fit=cover',
+            'cover_url' => '/images/TheWitcher3.jpg',
             'status' => 'released',
             'category_id' => 1,
         ]);
@@ -30,7 +32,7 @@ class GameSeeder extends Seeder
             'release_year' => 2022,
             'rating' => 4.9,
             'playtime_hours' => 80,
-            'cover_url' => 'https://via.assets.so/game.png?id=2&q=95&w=300&h=450&fit=cover',
+            'cover_url' => '/images/EldenRing.jpg',
             'status' => 'released',
             'category_id' => 2,
         ]);
@@ -42,7 +44,7 @@ class GameSeeder extends Seeder
             'release_year' => 2020,
             'rating' => 4.5,
             'playtime_hours' => 60,
-            'cover_url' => 'https://via.assets.so/game.png?id=3&q=95&w=300&h=450&fit=cover',
+            'cover_url' => '/images/Cyberpunk2077.jpg',
             'status' => 'released',
             'category_id' => 1,
         ]);
@@ -54,7 +56,7 @@ class GameSeeder extends Seeder
             'release_year' => 2018,
             'rating' => 4.7,
             'playtime_hours' => 70,
-            'cover_url' => 'https://via.assets.so/game.png?id=4&q=95&w=300&h=450&fit=cover',
+            'cover_url' => '/images/RedDeadRedemption.jpg',
             'status' => 'released',
             'category_id' => 3,
         ]);
@@ -66,7 +68,7 @@ class GameSeeder extends Seeder
             'release_year' => 2016,
             'rating' => 4.3,
             'playtime_hours' => 120,
-            'cover_url' => 'https://via.assets.so/game.png?id=5&q=95&w=300&h=450&fit=cover',
+            'cover_url' => '/images/CivilizationVI.jpg',
             'status' => 'released',
             'category_id' => 4,
         ]);
@@ -78,10 +80,27 @@ class GameSeeder extends Seeder
             'release_year' => 2017,
             'rating' => 4.6,
             'playtime_hours' => 40,
-            'cover_url' => 'https://via.assets.so/game.png?id=6&q=95&w=300&h=450&fit=cover',
+            'cover_url' => '/images/HollowKnight.jpg',
             'status' => 'released',
             'category_id' => 2,
         ]);
         $game->platforms()->attach([1, 4]);
+
+        // Jeux générés par la factory : environ 20, dont un à la une
+        $platforms = Platform::all();
+
+        Game::factory()
+            ->count(19)
+            ->recycle(Category::all())
+            ->create()
+            ->each(fn ($game) => $game->platforms()->attach(
+                $platforms->random(rand(1, 3))->pluck('id')
+            ));
+
+        Game::factory()
+            ->featured()
+            ->recycle(Category::all())
+            ->create()
+            ->platforms()->attach($platforms->random(rand(1, 3))->pluck('id'));
     }
 }

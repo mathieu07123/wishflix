@@ -20,7 +20,7 @@
             >
               <figure class="game-card__cover">
                 <img
-                  src="https://via.assets.so/game.png?id=2&q=95&w=300&h=450&fit=cover"
+                  src="{{ asset('images/EldenRing.jpg') }}"
                   alt="Affiche de Elden Ring"
                   width="300"
                   height="450"
@@ -61,7 +61,7 @@
             >
               <figure class="game-card__cover">
                 <img
-                  src="https://via.assets.so/game.png?id=4&q=95&w=300&h=450&fit=cover"
+                  src="{{ asset('images/RedDeadRedemption.jpg') }}"
                   alt="Affiche de Red Dead Redemption 2"
                   width="300"
                   height="450"
@@ -100,12 +100,12 @@
 
             <article
               class="card movie-card game-card"
-              aria-label="Jeu God of War"
+              aria-label="Jeu Hollow Knight"
             >
               <figure class="game-card__cover">
                 <img
-                  src="https://via.assets.so/game.png?id=5&q=95&w=300&h=450&fit=cover"
-                  alt="Affiche de God of War"
+                  src="{{ asset('images/HollowKnight.jpg') }}"
+                  alt="Affiche de Hollow Knight"
                   width="300"
                   height="450"
                 />
@@ -117,21 +117,21 @@
                   <span class="badge badge-success">Disponible</span>
                 </div>
 
-                <h3 class="card-title game-card__title">God of War</h3>
-                <p class="game-card__meta">2018 - PC, PS5</p>
+                <h3 class="card-title game-card__title">Hollow Knight</h3>
+                <p class="game-card__meta">2017 - PC, Switch</p>
 
                 <div class="game-card__rating" aria-label="Note moyenne">
-                  <span class="game-card__rating-value">4.8</span>
+                  <span class="game-card__rating-value">4.6</span>
                   <span class="game-card__rating-max">/5</span>
                 </div>
 
                 <p class="game-card__synopsis">
-                  Kratos et son fils Atreus entreprennent un voyage épique dans
-                  les royaumes nordiques.
+                  Explorez un royaume d'insectes en ruine dans ce metroidvania
+                  exigeant et magnifique.
                 </p>
 
                 <div class="card-actions game-card__actions">
-                  <a class="btn btn-sm btn-ghost" href="#">
+                  <a class="btn btn-sm btn-ghost" href="{{ route('games.show', 6) }}">
                     Details
                   </a>
                   <button class="btn btn-sm btn-secondary">Retirer</button>

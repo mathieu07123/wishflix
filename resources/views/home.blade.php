@@ -10,7 +10,7 @@
         <section class="hero wishflix-hero" aria-labelledby="hero-title">
           <figure class="wishflix-hero__backdrop">
             <img
-              src="https://via.assets.so/game.png?id=1&q=95&w=1600&h=900&fit=cover"
+              src="{{ asset('images/TheWitcher3.jpg') }}"
               alt="Image de couverture de The Witcher 3"
               width="1600"
               height="900"

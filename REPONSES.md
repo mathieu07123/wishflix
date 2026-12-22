@@ -58,3 +58,100 @@ Ma ligne `{{ $game['title'] }}` est devenue :
 **Q18.** Avec `abort(403)` sur `/game/999`, la page affichée est la page **« Forbidden » de Laravel** (`<title>Forbidden</title>`, « 403 Forbidden »), et pas ma page WishFlix. Raison : le Handler cherche `errors::403` ; je n'ai pas de `resources/views/errors/403.blade.php`, donc la recherche passe au 2ᵉ dossier, celui du framework (`Foundation/Exceptions/views/403.blade.php`), où la vue existe. Ma `404.blade.php` ne sert que pour le code 404.
 
 **Q19.** `abort(404)` (helper `Foundation/helpers.php`) délègue à `Application::abort` (`Foundation/Application.php`), qui lance une `NotFoundHttpException`. Pour une URL sans route, c'est `AbstractRouteCollection::handleMatchedRoute` (`Routing/AbstractRouteCollection.php`) qui lance la même exception. Elle remonte jusqu'à `Handler::renderHttpException` (`Foundation/Exceptions/Handler.php`), qui enregistre les dossiers `errors::` via `RegisterErrorViewPaths::__invoke`, puis `getHttpExceptionView` construit `errors::404`. Comme `resources/views/errors` est en tête de la liste, c'est mon `404.blade.php` qui est rendu, avec le code HTTP 404.
+
+---
+
+## Séance 3 — Sous le capot
+
+Tous les chemins sont dans `vendor/laravel/framework/src/Illuminate/`.
+
+### C1 — Comment `Game` devine sa table
+
+**Q1.** J'ai ouvert `Database/Eloquent/Model.php` et cherché la méthode `getTable`. Son `return` est :
+
+```php
+return $this->table ?? Str::snake(Str::pluralStudly(class_basename($this)));
+```
+
+Le `??` veut dire « prends ce qu'il y a à gauche si ça existe, sinon ce qu'il y a à droite ». Dans mon modèle `Game`, je n'ai jamais écrit de propriété `$table`, donc la partie gauche est vide et Laravel passe à la droite : il calcule lui-même le nom de la table à partir du nom de la classe.
+
+**Q2.** Chemin : `Database/Eloquent/Model.php` → méthode `getTable`, puis test dans Tinker. Les trois étapes donnent :
+
+- `class_basename(App\Models\Game::class)` → `Game` (il enlève le namespace `App\Models\`)
+- `Str::pluralStudly('Game')` → `Games` (il met au pluriel)
+- `Str::snake('Games')` → `games` (il passe en minuscules, avec des `_` entre les mots)
+
+Et `(new App\Models\Game)->getTable()` renvoie bien `games`, le résultat complet.
+
+**Q3.** Ma prédiction : `GameReview` donnerait `game_reviews`. J'ai vérifié avec les mêmes étapes : `class_basename` → `GameReview`, `pluralStudly` → `GameReviews` (seul le dernier mot passe au pluriel), `snake` → `game_reviews`. C'était bon.
+
+**Q4.** D'après le `??`, il suffit de définir la propriété `$table` dans le modèle, et elle prend le dessus sur le calcul automatique :
+
+```php
+protected $table = 'mon_autre_table';
+```
+
+### C2 — Comment `belongsToMany` devine la table pivot
+
+**Q5.** Chemin : `Database/Eloquent/Concerns/HasRelationships.php` → méthode `belongsToMany`. Quand je ne donne pas de nom de table, `is_null($table)` est vrai et Laravel fait `$table = $this->joiningTable($related, $instance);`. C'est donc la méthode `joiningTable` qui est appelée.
+
+**Q6.** Chemin : même fichier → `joiningTable`. Le commentaire du framework dit que le nom de la table pivot est « les deux noms de modèles en snake_case, triés par ordre alphabétique et collés avec un underscore ». Quand l'appel vient de `Game::platforms()`, les deux morceaux dans `$segments` sont `platform` (le modèle lié, via `$instance->joiningTableSegment()`) et `game` (le modèle courant, via `$this->joiningTableSegment()`).
+
+**Q7.** Chemin : `joiningTable`. `sort($segments)` range les deux morceaux dans l'ordre alphabétique : `['game', 'platform']`. Ensuite `strtolower(implode('_', $segments))` les colle avec un `_` et met tout en minuscules, ce qui donne `game_platform`.
+
+**Q8.** Depuis `Platform::games()`, le modèle courant est `Platform` et le modèle lié est `Game`. Les segments sont donc, **avant** le `sort` : `['game', 'platform']` (le lié d'abord, puis le courant). **Après** le `sort` : `['game', 'platform']`, pareil. Depuis `Game::platforms()`, c'était l'inverse avant le tri : `['platform', 'game']`, qui devenait `['game', 'platform']` après. Le tri alphabétique est indispensable parce que, sans lui, un côté de la relation chercherait `platform_game` et l'autre `game_platform` : deux noms différents pour la même table. Avec le tri, les deux côtés tombent toujours sur `game_platform`.
+
+**Q9.** Dans Tinker, `(new App\Models\Game)->joiningTable(App\Models\Platform::class)` renvoie `game_platform`. C'est exactement le nom de ma table pivot.
+
+**Q10.** Pour `User` et `Game`, les segments sont `user` et `game`. Une fois triés par ordre alphabétique : `['game', 'user']`, donc la table pivot attendue est **`game_user`**. Je l'ai vérifié dans Tinker avec `(new App\Models\User)->joiningTable(App\Models\Game::class)`, qui renvoie `game_user`.
+
+### C3 — `$game->title` et `$game->category` : deux lectures, deux chemins
+
+**Q11.** Chemin : `Database/Eloquent/Model.php` → méthode `__get`. `Game` n'a pas besoin d'un `public $title` parce que PHP appelle automatiquement la méthode magique `__get` quand on lit une propriété qui n'existe pas dans l'objet. Cette méthode redirige la lecture vers `getAttribute($key)` :
+
+```php
+public function __get($key)
+{
+    return $this->getAttribute($key);
+}
+```
+
+**Q12.** Chemin : `Database/Eloquent/Concerns/HasAttributes.php` → méthode `getAttribute`. Le test qui trie les deux cas est `if ($this->hasAttribute($key))` :
+- si c'est une colonne (ou un attribut avec un cast ou un mutateur), elle appelle `getAttributeValue($key)`, qui lit la valeur avec `getAttributeFromArray`. Les valeurs des colonnes sont stockées dans le tableau `$this->attributes` ;
+- sinon, elle regarde `$this->isRelation($key) || $this->relationLoaded($key)` et, si c'est vrai, elle appelle `getRelationValue($key)` (le chemin « relation »). Sinon elle passe par `throwMissingAttributeExceptionIfApplicable`.
+
+Il y a aussi, entre les deux, un petit garde-fou : si le nom correspond à une méthode de la classe `Model` elle-même, on ne le traite pas comme une relation.
+
+**Q13.**
+- Pour `$game->title` : `hasAttribute('title')` est vrai (c'est une colonne), donc `getAttribute` appelle `getAttributeValue`, qui lit `$this->attributes['title']`. Pas de requête SQL : le jeu a déjà été chargé avec toutes ses colonnes.
+- Pour `$game->category` : ce n'est pas une colonne (il y a `category_id`, pas `category`), donc `hasAttribute` est faux. `isRelation('category')` est vrai parce que ma classe a une méthode `category()`. On passe donc par `getRelationValue('category')`, qui finit par appeler `getRelationshipFromMethod`.
+
+**Q14.** Chemin : `Concerns/HasAttributes.php` → `getRelationshipFromMethod`. Dans ma version de Laravel, la ligne n'est pas exactement `$relation = $this->$method();` mais :
+
+```php
+$relation = Relation::withConstraintsForNestedRelation(fn () => $this->$method());
+```
+
+C'est le même principe : `$this->$method()` appelle la méthode qui porte le nom demandé. Quand la vue lit `$game->category`, c'est donc **ma méthode `category()` de `Game`** qui est appelée (celle qui fait `return $this->belongsTo(Category::class);`).
+
+**Q15.** Toujours dans `getRelationshipFromMethod`, si ma méthode ne renvoie pas un objet `Relation`, Laravel lance une **`LogicException`**. Si elle renvoie `null` (par exemple quand j'ai oublié le mot `return`), le message est :
+
+> `App\Models\Game::category must return a relationship instance, but "null" was returned. Was the "return" keyword used?`
+
+Autrement dit : il me suggère d'avoir oublié le `return`. Dans les autres cas, le message est plus court : `... must return a relationship instance.`
+
+**Q16.** Dans Tinker, `relationLoaded('category')` renvoie **`false`** avant, et **`true`** après avoir lu `$g->category`. Ce qui a changé : la catégorie est maintenant rangée en mémoire dans le tableau `$this->relations` du jeu. C'est la ligne de `getRelationshipFromMethod` qui s'en occupe :
+
+```php
+return tap($relation->getResults(), function ($results) use ($method) {
+    $this->setRelation($method, $results);
+});
+```
+
+`getResults()` va chercher la catégorie en base, et `setRelation` la garde sur le modèle.
+
+**Q17.** J'ai compté **2 requêtes** : `select * from games limit 1` (pour `Game::first()`), puis `select * from categories where categories.id = ? limit 1` (pour la première lecture de `category`). La deuxième lecture de `$g->category` n'ajoute aucune requête, parce que `getRelationValue` commence par tester `relationLoaded($key)` : la catégorie est déjà dans `$this->relations`, donc il la renvoie directement, sans retourner dans la base.
+
+**Q18.** Pour la page d'accueil, il y a 1 requête pour `Game::all()`, puis 1 requête par jeu pour sa catégorie : avec 20 jeux, **21 requêtes** (1 + 20). Je l'ai mesuré sur ma base : j'ai 26 jeux, et Tinker compte **27 requêtes** (1 + 26). C'est le problème « N+1 » qu'on corrigera en séance 4. Ce qui est un peu bête : j'ai seulement 4 catégories différentes, mais chaque jeu va quand même rechercher la sienne, car la mémoire ne vaut que pour un jeu à la fois.
+
+**Q19.** Quand la vue lit `$game->category`, PHP ne trouve pas de propriété `category` dans l'objet, donc il appelle la méthode magique `__get` (`Database/Eloquent/Model.php`), qui renvoie vers `getAttribute` (`Concerns/HasAttributes.php`). Comme `category` n'est pas une colonne mais une relation, `getAttribute` passe par `getRelationValue`, qui regarde d'abord si la catégorie est déjà en mémoire, puis appelle `getRelationshipFromMethod`. Cette méthode exécute ma fonction `category()` du modèle `Game`, qui renvoie un `belongsTo`, et `getResults()` lance la requête `select * from categories where id = ? limit 1`. Enfin, `setRelation` range le résultat dans `$this->relations`, ce qui fait que les lectures suivantes de `$game->category` ne refont pas de requête.
