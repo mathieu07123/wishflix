@@ -10,8 +10,8 @@
         <section class="hero wishflix-hero" aria-labelledby="hero-title">
           <figure class="wishflix-hero__backdrop">
             <img
-              src="https://via.assets.so/game.png?id={{ $featuredId }}&q=95&w=1600&h=900&fit=cover"
-              alt="Image de couverture de {{ $featured['title'] }}"
+              src="https://via.assets.so/game.png?id=1&q=95&w=1600&h=900&fit=cover"
+              alt="Image de couverture de The Witcher 3"
               width="1600"
               height="900"
             />
@@ -23,20 +23,22 @@
               <p class="wishflix-hero__kicker">Nouveaute WishFlix</p>
               <div class="wishflix-hero__meta">
                 <span class="badge badge-primary">A la une</span>
-                <span class="badge badge-ghost">{{ $featured['category'] }}</span>
-                <span class="badge badge-outline">{{ implode(', ', $featured['platforms']) }}</span>
+                <span class="badge badge-ghost">RPG</span>
+                <span class="badge badge-outline">PC, PS5, Xbox</span>
               </div>
 
               <h1 id="hero-title" class="wishflix-hero__title">
-                {{ $featured['title'] }}
+                The Witcher 3
               </h1>
               <p class="wishflix-hero__description">
-                {{ $featured['synopsis'] }}
+                Incarnez Geralt de Riv, un chasseur de monstres professionnel,
+                dans un monde ouvert fantastique rempli de quêtes épiques et de
+                choix moraux difficiles.
               </p>
-              <p class="wishflix-hero__details">{{ $featured['release_year'] }} | {{ $featured['rating'] }}/5</p>
+              <p class="wishflix-hero__details">2015 | 4.8/5 | 100h de jeu</p>
 
               <div class="wishflix-hero__actions">
-                <a class="btn btn-primary btn-lg" href="{{ route('games.show', $featuredId) }}"
+                <a class="btn btn-primary btn-lg" href="{{ route('games.show', 1) }}"
                   >Voir la fiche</a
                 >
                 <button class="btn btn-outline btn-lg">
@@ -111,15 +113,15 @@
 
           <div class="wish-section__content">
             <div class="wish-home__grid">
-              @forelse ($games as $id => $game)
+              @forelse ($games as $game)
                 <article
                   class="card movie-card game-card"
-                  aria-label="Jeu {{ $game['title'] }}"
+                  aria-label="Jeu {{ $game->title }}"
                 >
                   <figure class="game-card__cover">
                     <img
-                      src="{{ $game['cover_url'] }}"
-                      alt="Affiche de {{ $game['title'] }}"
+                      src="{{ $game->cover_url }}"
+                      alt="Affiche de {{ $game->title }}"
                       width="300"
                       height="450"
                     />
@@ -127,29 +129,29 @@
 
                   <div class="card-body game-card__body">
                     <div class="game-card__badges">
-                      <span class="badge badge-secondary">{{ $game['category'] }}</span>
+                      <span class="badge badge-secondary">{{ $game->category->name }}</span>
                       <span class="badge badge-success">Disponible</span>
                     </div>
 
-                    <h3 class="card-title game-card__title">{{ $game['title'] }}</h3>
+                    <h3 class="card-title game-card__title">{{ $game->title }}</h3>
                     <p class="game-card__meta">
-                      {{ $game['release_year'] }} - {{ implode(', ', $game['platforms']) }}
+                      {{ $game->release_year }} - {{ $game->platforms->pluck('name')->implode(', ') }}
                     </p>
 
                     <div class="game-card__rating" aria-label="Note moyenne">
-                      <span class="game-card__rating-value">{{ $game['rating'] }}</span>
+                      <span class="game-card__rating-value">{{ $game->rating }}</span>
                       <span class="game-card__rating-max">/5</span>
                     </div>
 
                     <p class="game-card__synopsis">
-                      {{ $game['synopsis'] }}
+                      {{ $game->synopsis }}
                     </p>
 
                     <div class="card-actions game-card__actions">
                       <a
                         class="btn btn-sm btn-ghost"
-                        href="{{ route('games.show', $id) }}"
-                        aria-label="Voir les details de {{ $game['title'] }}"
+                        href="{{ route('games.show', $game->id) }}"
+                        aria-label="Voir les details de {{ $game->title }}"
                       >
                         Details
                       </a>

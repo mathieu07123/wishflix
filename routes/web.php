@@ -9,7 +9,9 @@ Route::get('/game/{id}', [GameController::class, 'show'])
     ->whereNumber('id')
     ->name('games.show');
 
-Route::get('/wishlist', [GameController::class, 'wishlist'])->name('wishlist');
+Route::get('/wishlist', function () {
+    return view('wishlist');
+})->name('wishlist');
 
 Route::get('/login', function () {
     return view('login');

@@ -3,7 +3,7 @@
   aria-label="Navigation principale"
 >
   <div class="navbar-start">
-    <a class="wishflix-shell__brand" href="{{ route('home') }}">WishFlix</a>
+    <a class="wishflix-shell__brand" href="/">WishFlix</a>
     <span class="wishflix-shell__tagline">Gaming catalog</span>
   </div>
 
@@ -11,7 +11,7 @@
     class="navbar-center wishflix-shell__menu"
     aria-label="Liens principaux"
   >
-    <a class="wishflix-shell__link" href="{{ route('home') }}"> Accueil </a>
+    <a class="wishflix-shell__link" href="/"> Accueil </a>
     <a class="wishflix-shell__link" href="{{ route('wishlist') }}">
       Wishlist
       <span class="badge badge-secondary badge-sm">3</span>
