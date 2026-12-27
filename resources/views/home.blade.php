@@ -142,7 +142,7 @@
                     <option value="">Toutes</option>
                     @foreach ($categories as $category)
                       <option value="{{ $category->id }}" @selected(request('category') == $category->id)>
-                        {{ $category->name }}
+                        {{ $category->name }} ({{ $category->games_count }})
                       </option>
                     @endforeach
                   </select>
@@ -231,6 +231,10 @@
               @empty
                 <p>Aucun jeu pour le moment.</p>
               @endforelse
+            </div>
+
+            <div class="flex justify-center my-8">
+              {{ $games->links() }}
             </div>
           </div>
         </section>
