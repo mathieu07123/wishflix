@@ -155,3 +155,30 @@ return tap($relation->getResults(), function ($results) use ($method) {
 **Q18.** Pour la page d'accueil, il y a 1 requête pour `Game::all()`, puis 1 requête par jeu pour sa catégorie : avec 20 jeux, **21 requêtes** (1 + 20). Je l'ai mesuré sur ma base : j'ai 26 jeux, et Tinker compte **27 requêtes** (1 + 26). C'est le problème « N+1 » qu'on corrigera en séance 4. Ce qui est un peu bête : j'ai seulement 4 catégories différentes, mais chaque jeu va quand même rechercher la sienne, car la mémoire ne vaut que pour un jeu à la fois.
 
 **Q19.** Quand la vue lit `$game->category`, PHP ne trouve pas de propriété `category` dans l'objet, donc il appelle la méthode magique `__get` (`Database/Eloquent/Model.php`), qui renvoie vers `getAttribute` (`Concerns/HasAttributes.php`). Comme `category` n'est pas une colonne mais une relation, `getAttribute` passe par `getRelationValue`, qui regarde d'abord si la catégorie est déjà en mémoire, puis appelle `getRelationshipFromMethod`. Cette méthode exécute ma fonction `category()` du modèle `Game`, qui renvoie un `belongsTo`, et `getResults()` lance la requête `select * from categories where id = ? limit 1`. Enfin, `setRelation` range le résultat dans `$this->relations`, ce qui fait que les lectures suivantes de `$game->category` ne refont pas de requête.
+
+---
+
+## Séance 4 — N+1
+
+Mesures faites avec la Debugbar (onglet Queries) sur la page d'accueil `/`, avec les 26 jeux de ma base.
+
+### Avant la correction (A3.3)
+
+1. **Nombre de requêtes de la page d'accueil : 72.**
+2. **La requête qui se répète** (33 fois) :
+
+```sql
+select * from `categories` where `categories`.`id` = ? limit 1
+```
+
+Chaque carte lit `$game->category->name`, et la catégorie du jeu n'est chargée qu'au moment où on la lit (lazy loading) : une requête par jeu. Ça fait 26 jeux du catalogue, plus 6 de la section « Mieux notés », plus 1 pour le jeu à la une, donc 33 requêtes pour seulement 4 catégories différentes.
+
+### Après la correction (A4.3)
+
+J'ai ajouté `->with('category')` sur la requête du catalogue et sur celle des « Mieux notés » (qui affichent aussi une catégorie par carte).
+
+1. **Nombre de requêtes après correction : 42.**
+2. **Gain : 30 requêtes en moins** (72 → 42). Les 33 requêtes sur `categories` ont disparu : il en reste 2 seulement, une pour le catalogue et une pour les « Mieux notés ».
+3. **Ce que `with('category')` a changé dans le SQL :** au lieu d'une requête `where id = ?` par jeu, Laravel charge d'abord les jeux, puis va chercher toutes leurs catégories d'un coup avec une seule requête de la forme `select * from categories where id in (1, 2, 3, 4)`, avant que la vue ne s'affiche.
+
+Remarque : il reste 33 requêtes qui se répètent, sur les plateformes (`$game->platforms` est lu dans chaque carte). C'est le même problème de N+1 sur une autre relation. L'énoncé ne demande que la correction sur `category`, donc je ne l'ai pas corrigé ici.
