@@ -131,6 +131,8 @@
                   <input
                     id="game-search"
                     type="search"
+                    name="search"
+                    value="{{ request('search') }}"
                     class="input input-bordered"
                     placeholder="Titre ou mot-cle"
                   />
@@ -153,6 +155,7 @@
                 </button>
 
                 <button type="submit" class="btn btn-primary">Filtrer</button>
+                <a href="{{ route('home') }}" class="btn btn-ghost">Réinitialiser</a>
               </form>
             </div>
           </header>

@@ -182,3 +182,53 @@ J'ai ajouté `->with('category')` sur la requête du catalogue et sur celle des 
 3. **Ce que `with('category')` a changé dans le SQL :** au lieu d'une requête `where id = ?` par jeu, Laravel charge d'abord les jeux, puis va chercher toutes leurs catégories d'un coup avec une seule requête de la forme `select * from categories where id in (1, 2, 3, 4)`, avant que la vue ne s'affiche.
 
 Remarque : il reste 33 requêtes qui se répètent, sur les plateformes (`$game->platforms` est lu dans chaque carte). C'est le même problème de N+1 sur une autre relation. L'énoncé ne demande que la correction sur `category`, donc je ne l'ai pas corrigé ici.
+
+---
+
+## Séance 4 — Sous le capot
+
+Tous les chemins sont dans `vendor/laravel/framework/src/Illuminate/`.
+
+### C1 — D'où vient `when()`
+
+**Q1.** J'ai d'abord ouvert `Database/Eloquent/Builder.php` : `when` n'y est pas, mais en haut de la classe il y a `use BuildsQueries, ForwardsCalls, QueriesRelationships`. J'ai donc ouvert `Database/Concerns/BuildsQueries.php` : dedans, on trouve `use Conditionable;` (le trait vient de `Illuminate\Support\Traits\Conditionable`). Et c'est dans ce dernier que `when` est vraiment écrite, dans le fichier `Conditionable/Traits/Conditionable.php`.
+
+La chaîne complète : `Database/Eloquent/Builder.php` (use `BuildsQueries`) → `Database/Concerns/BuildsQueries.php` (use `Conditionable`) → `Conditionable/Traits/Conditionable.php` → méthode `when`.
+
+**Q2.** Chemin : `Conditionable/Traits/Conditionable.php` → méthode `when`. Quand la valeur est « falsy » (`null`, chaîne vide, `0`…), le `if ($value)` n'est pas pris, il n'y a pas de `default`, et la méthode arrive au `return $this;` final : elle renvoie la requête elle-même, sans rien lui ajouter. C'est pour ça que `->when(null, …)->orderByDesc(…)` continue sans erreur : `when` rend toujours un objet requête (soit modifié, soit tel quel), donc on peut enchaîner la suite. Je l'ai vérifié dans Tinker : `Game::when("", fn ($q) => $q->where("id", 1))->orderByDesc("rating")->toSql()` donne `select * from games order by rating desc`, sans aucun `where`.
+
+**Q3.** Dans `when`, la ligne est `return $callback($this, $value) ?? $this;`. Ma closure `fn ($query, $id) => …` reçoit donc **deux arguments** : la requête en cours (`$this`, mon `$query`) et la valeur testée (`$value`, mon `$id`, par exemple la catégorie choisie). Si la closure ne renvoie rien (donc `null`), le `?? $this` prend le relais et `when` renvoie quand même la requête : la chaîne ne casse pas.
+
+**Q4.** Ma prédiction pour `Game::where('featured', true)->when(null, fn ($q) => $q->where('rating', '>', 9))->toSql()` : comme la valeur est `null`, le `when` n'ajoute rien, donc seulement `select * from games where featured = ?`. Résultat réel dans Tinker :
+
+```
+select * from `games` where `featured` = ?
+```
+
+C'est bien ça. En passant une vraie valeur (`->when(9, fn ($q, $v) => $q->where('rating', '>', $v))`), le SQL devient `... where featured = ? and rating > ?`.
+
+### C2 — Comment `paginate()` fabrique les pages
+
+**Q5.** Chemin : `Database/Eloquent/Builder.php` → méthode `paginate`. Les trois appels :
+- `Paginator::resolveCurrentPage($pageName)` : trouve le numéro de la page demandée. Il lit `?page=` dans l'URL (via `Pagination/PaginationState.php`, qui prend le paramètre de la requête, vérifie que c'est un entier ≥ 1, sinon renvoie 1).
+- `$this->toBase()->getCountForPagination()` : compte le nombre total de jeux qui correspondent à la requête (un `select count(*)`), pour savoir combien il y aura de pages.
+- `$this->forPage($page, $perPage)` : borne la requête aux seuls jeux de la page demandée (avec un `limit` et un `offset`), avant de faire le `get()`.
+
+**Q6.** Dans Tinker, `Game::paginate(5)` fait **2 requêtes** :
+
+```sql
+select count(*) as `aggregate` from `games`
+select * from `games` limit 5 offset 0
+```
+
+**Q7.** Chemin : `Database/Query/Builder.php` → méthode `forPage`. Elle fait `return $this->offset(($page - 1) * $perPage)->limit($perPage);`, donc elle produit les clauses `limit` et `offset`. Pour `?page=3` avec 5 jeux par page : `offset = (3 - 1) × 5 = 10` et `limit = 5`. Je l'ai vérifié : `Game::forPage(3, 5)->toSql()` donne `select * from games limit 5 offset 10`.
+
+**Q8.** Dans Tinker, avec `$p = Game::paginate(5)` sur mes 26 jeux :
+- `$p->total()` → **26**
+- `$p->currentPage()` → **1**
+- `$p->lastPage()` → **6** (26 jeux ÷ 5 par page, arrondi au supérieur)
+- `$p->perPage()` → **5**
+
+Et `get_class($p)` → **`Illuminate\Pagination\LengthAwarePaginator`** (« length aware » : il connaît la longueur totale, grâce au `count(*)`).
+
+**Q9.** Quand le navigateur demande `?page=2`, le contrôleur appelle `paginate(9)`, dans `Database/Eloquent/Builder.php`. Cette méthode demande à `Paginator::resolveCurrentPage` (qui s'appuie sur `Pagination/PaginationState.php`) de lire `2` dans l'URL, puis lance `getCountForPagination` pour obtenir le total des jeux (`select count(*)`). Ensuite `forPage(2, 9)`, qui vient de `Database/Query/Builder.php`, ajoute `limit 9 offset 9` à la requête, et le `get()` ne ramène que les 9 jeux de cette page. Enfin `paginator(...)` range les résultats et le total dans un objet `LengthAwarePaginator` ; la vue boucle dessus comme sur une collection, et `$games->links()` en tire les liens de page.
