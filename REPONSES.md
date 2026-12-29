@@ -232,3 +232,49 @@ select * from `games` limit 5 offset 0
 Et `get_class($p)` → **`Illuminate\Pagination\LengthAwarePaginator`** (« length aware » : il connaît la longueur totale, grâce au `count(*)`).
 
 **Q9.** Quand le navigateur demande `?page=2`, le contrôleur appelle `paginate(9)`, dans `Database/Eloquent/Builder.php`. Cette méthode demande à `Paginator::resolveCurrentPage` (qui s'appuie sur `Pagination/PaginationState.php`) de lire `2` dans l'URL, puis lance `getCountForPagination` pour obtenir le total des jeux (`select count(*)`). Ensuite `forPage(2, 9)`, qui vient de `Database/Query/Builder.php`, ajoute `limit 9 offset 9` à la requête, et le `get()` ne ramène que les 9 jeux de cette page. Enfin `paginator(...)` range les résultats et le total dans un objet `LengthAwarePaginator` ; la vue boucle dessus comme sur une collection, et `$games->links()` en tire les liens de page.
+
+## Séance 5 — Sous le capot
+
+### C1 — Qui refuse la requête sans jeton ?
+
+**Chemin suivi :** `Illuminate/Foundation/Http/Middleware/ValidateCsrfToken.php` → sa classe parente `PreventRequestForgery.php` → `handle()`, `isReading()`, `hasValidOrigin()`, `tokensMatch()`, `getTokenFromRequest()`.
+
+En ouvrant `ValidateCsrfToken`, j'ai été surpris : la classe est vide et marquée `@deprecated`. Dans ma version de Laravel, tout le travail est dans la classe parente `PreventRequestForgery` (`VerifyCsrfToken` est elle aussi une coquille vide qui en hérite).
+
+**Quelles conditions laissent passer une requête ?** `handle()` laisse passer la requête dès que **l'une** de ces conditions est vraie :
+1. `isReading($request)` : le verbe est `GET`, `HEAD` ou `OPTIONS` ;
+2. `runningUnitTests()` : on est en console en train de lancer des tests ;
+3. `inExceptArray($request)` : l'URL fait partie des exceptions déclarées ;
+4. `hasValidOrigin($request)` : l'en-tête `Sec-Fetch-Site` envoyé par le navigateur vaut `same-origin` (ou `same-site` si c'est autorisé) ;
+5. `tokensMatch($request)` : le jeton envoyé est identique à celui de la session.
+
+Si aucune n'est vraie, `handle()` lance `TokenMismatchException('CSRF token mismatch.')`, que Laravel transforme en **419 Page Expired**.
+
+**Pourquoi un `GET` n'est-il jamais vérifié ?** Parce que `isReading()` est la première condition : un `GET` est censé seulement lire et ne rien modifier, donc il n'y a rien à protéger. C'est aussi pour ça qu'on ne supprime jamais avec un lien (qui fait un `GET`).
+
+**D'où vient le jeton auquel `_token` est comparé ?** `tokensMatch()` compare le jeton de la requête, lu par `getTokenFromRequest()` (le champ `_token` du formulaire, ou à défaut les en-têtes `X-CSRF-TOKEN` / `X-XSRF-TOKEN`), avec `$request->session()->token()`. Dans `Session/Store.php`, `token()` lit simplement la clé `_token` de la session, et `start()` appelle `regenerateToken()` (qui fait `Str::random`) si cette clé n'existe pas encore. Le jeton est donc créé une fois par session, et `@csrf` le recopie dans le champ caché. La comparaison se fait avec `hash_equals`.
+
+Petite remarque : avec `curl` (qui n'envoie pas `Sec-Fetch-Site`), j'ai bien obtenu le 419 sans jeton. Un navigateur moderne qui envoie `same-origin` peut passer par la condition 4, mais le jeton reste obligatoire pour tout le reste.
+
+### C2 — Comment `_method=PUT` devient un PUT ?
+
+**Chemin suivi :** `Illuminate/Http/Request.php` → `capture()` ; `Symfony/Component/HttpFoundation/Request.php` (`vendor/symfony/http-foundation/`) → `getMethod()` et `enableHttpMethodParameterOverride()`.
+
+Dans `getMethod()`, Symfony part du vrai verbe (`REQUEST_METHOD`). Il ne regarde `_method` que si **toutes** ces conditions sont réunies :
+- le vrai verbe est **`POST`** (sinon la méthode renvoie tout de suite le verbe d'origine) ;
+- `$httpMethodParameterOverride` est à `true`, ce que fait `enableHttpMethodParameterOverride()` (par défaut c'est `false`). Laravel l'appelle lui-même dans `Illuminate\Http\Request::capture()` (et dans `Foundation/Http/Kernel.php`), donc chez nous c'est activé ;
+- la valeur de `_method` n'est pas `GET`, `HEAD`, `CONNECT` ou `TRACE`, et ne contient que des lettres majuscules (sinon exception `SuspiciousOperationException`).
+
+Alors `getMethod()` renvoie `PUT` (ou `DELETE`), et le routeur de Laravel traite la requête comme telle.
+
+**Avec un `GET` portant `_method=DELETE` ?** Rien ne se passe : le vrai verbe n'est pas `POST`, donc `_method` est ignoré et la requête reste un `GET`. Je l'ai testé : `GET /games/1?_method=DELETE` renvoie **405 Method Not Allowed** (l'URL existe pour `DELETE`, pas pour `GET`) et le jeu n'est pas supprimé.
+
+### C3 — Comment `{game}` devient un `Game` ?
+
+**Chemin suivi :** `Illuminate/Routing/ImplicitRouteBinding.php` → `resolveForRoute()` ; `Illuminate/Database/Eloquent/Model.php` → `resolveRouteBinding()` et `resolveRouteBindingQuery()` ; `Illuminate/Foundation/Exceptions/Handler.php` → `prepareException()`.
+
+**Comment Laravel sait-il que le paramètre est un modèle ?** `resolveForRoute()` parcourt `$route->signatureParameters(['subClass' => UrlRoutable::class])`, c'est-à-dire les paramètres de ma méthode de contrôleur dont le **type** est une classe qui implémente `UrlRoutable` (ce que tout modèle Eloquent fait). Mon `edit(Game $game)` en fait partie. Ensuite `getParameterName()` vérifie que le **nom** de la variable (`game`) correspond à un paramètre de l'URI (`{game}`) : c'est pour ça que les deux noms doivent être identiques. Si c'est le cas, `$container->make(Game::class)` crée un `Game` vide qui sert à lancer la recherche.
+
+**Quelle méthode du modèle charge l'enregistrement ?** `$instance->resolveRouteBinding($valeur, $champ)`. Dans `Model.php`, elle fait `$this->resolveRouteBindingQuery($this, $value, $field)->first()`, et `resolveRouteBindingQuery()` ajoute `where($field ?? $this->getRouteKeyName(), $value)` : on cherche donc par la clé (`id` par défaut). Le résultat est remis dans la route avec `$route->setParameter(...)`, et c'est ce `Game` qui arrive dans mon contrôleur.
+
+**Quelle exception produit la 404 ?** Si `first()` ne trouve rien, `resolveForRoute()` lance `ModelNotFoundException` (`throw (new ModelNotFoundException)->setModel(...)`). Ensuite, `Handler::prepareException()` (`Foundation/Exceptions/Handler.php`) la convertit en `NotFoundHttpException`, qui donne la page 404. Je l'ai vérifié : `/games/9999/edit` renvoie bien 404.
