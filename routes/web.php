@@ -19,6 +19,4 @@ Route::get('/wishlist', function () {
     return view('wishlist');
 })->name('wishlist');
 
-Route::get('/login', function () {
-    return view('login');
-})->name('login');
+require __DIR__.'/auth.php';

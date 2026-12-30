@@ -15,19 +15,29 @@
                 Connectez-vous pour proteger votre wishlist.
               </p>
 
-              <form class="wish-login__form" novalidate>
+              <form method="POST" action="{{ route('login') }}" class="wish-login__form" novalidate>
+                @csrf
                 <label class="form-control" for="email">
                   <span class="label-text">Email</span>
-                  <input id="email" type="email" class="input input-bordered" />
+                  <input id="email" name="email" type="email" value="{{ old('email') }}" class="input input-bordered" />
+                  @error('email')
+                    <p class="label text-error">{{ $message }}</p>
+                  @enderror
                 </label>
 
                 <label class="form-control" for="password">
                   <span class="label-text">Mot de passe</span>
                   <input
                     id="password"
+                    name="password"
                     type="password"
                     class="input input-bordered"
                   />
+                </label>
+
+                <label class="label">
+                  <input type="checkbox" name="remember" value="1" class="checkbox" />
+                  Se souvenir de moi
                 </label>
 
                 <button class="btn btn-primary" type="submit">
