@@ -278,3 +278,42 @@ Alors `getMethod()` renvoie `PUT` (ou `DELETE`), et le routeur de Laravel traite
 **Quelle méthode du modèle charge l'enregistrement ?** `$instance->resolveRouteBinding($valeur, $champ)`. Dans `Model.php`, elle fait `$this->resolveRouteBindingQuery($this, $value, $field)->first()`, et `resolveRouteBindingQuery()` ajoute `where($field ?? $this->getRouteKeyName(), $value)` : on cherche donc par la clé (`id` par défaut). Le résultat est remis dans la route avec `$route->setParameter(...)`, et c'est ce `Game` qui arrive dans mon contrôleur.
 
 **Quelle exception produit la 404 ?** Si `first()` ne trouve rien, `resolveForRoute()` lance `ModelNotFoundException` (`throw (new ModelNotFoundException)->setModel(...)`). Ensuite, `Handler::prepareException()` (`Foundation/Exceptions/Handler.php`) la convertit en `NotFoundHttpException`, qui donne la page 404. Je l'ai vérifié : `/games/9999/edit` renvoie bien 404.
+
+## Séance 6 — Sous le capot
+
+### C1 — Qui me renvoie vers `/login` ?
+
+**Chemin suivi :** `Illuminate/Auth/Middleware/Authenticate.php` → `handle()` → `authenticate()` → `unauthenticated()` ; puis `Illuminate/Foundation/Exceptions/Handler.php` → `unauthenticated()` ; et `Illuminate/Foundation/Configuration/ApplicationBuilder.php` → `withMiddleware()`.
+
+**Quelle exception le middleware lance-t-il ?** `handle()` appelle `authenticate()`, qui regarde pour chaque garde si `$this->auth->guard($guard)->check()` est vrai. Si personne n'est connecté, `authenticate()` appelle `unauthenticated()`, qui lance une **`AuthenticationException`** (« Unauthenticated. »). Le middleware ne fait donc pas la redirection lui-même : il lance une exception.
+
+**Où est-elle transformée en redirection ?** Dans `Foundation/Exceptions/Handler.php`, la méthode `unauthenticated($request, $exception)` attrape cette exception. Si la requête n'attend pas du JSON, elle fait `redirect()->guest($redirectTo)`. Dans `Routing/Redirector.php`, `guest()` mémorise l'URL demandée en session (c'est ce qui permet à `redirect()->intended()` de nous renvoyer sur `/games/create` après la connexion), puis redirige vers `$redirectTo`.
+
+**Pourquoi la route de connexion doit-elle s'appeler `login` ?** L'adresse `$redirectTo` n'est écrite nulle part dans mon code : dans `ApplicationBuilder::withMiddleware()`, Laravel configure par défaut `->redirectGuestsTo(fn () => route('login'))`. Il cherche donc une route **nommée** `login`. Si elle s'appelait autrement, `route('login')` planterait. C'est pour cela que j'ai gardé le nom `login` en supprimant mon ancienne route : celle de Breeze porte le même nom.
+
+**Que reçoit une requête qui attend du JSON ?** Dans `Handler::unauthenticated()`, si `shouldReturnJson(...)` est vrai, il n'y a pas de redirection : la réponse est `response()->json(['message' => 'Unauthenticated.'], 401)`. Je l'ai testé : `curl -H "Accept: application/json" localhost/games/create` renvoie `{"message":"Unauthenticated."}` avec le code **401**.
+
+### C2 — Comment `Auth::attempt()` vérifie le mot de passe ?
+
+**Chemin suivi :** `app/Http/Requests/Auth/LoginRequest.php` → `authenticate()` ; `Illuminate/Auth/SessionGuard.php` → `attempt()` → `hasValidCredentials()` → `login()` ; `Illuminate/Auth/EloquentUserProvider.php` → `retrieveByCredentials()` et `validateCredentials()`.
+
+**Dans quel ordre ?** `LoginRequest::authenticate()` appelle `Auth::attempt($this->only('email', 'password'), $remember)`. Dans `SessionGuard::attempt()` :
+1. **D'abord l'utilisateur est cherché** : `$this->provider->retrieveByCredentials($credentials)`. Dans `EloquentUserProvider`, cette méthode **retire** toutes les clés qui contiennent `password`, puis fait un `where` avec ce qui reste (donc `where email = ...`) et un `->first()`. Le mot de passe n'est jamais utilisé dans la requête SQL.
+2. **Ensuite le mot de passe est vérifié**, par `hasValidCredentials($user, $credentials)`, qui vaut `! is_null($user) && $this->provider->validateCredentials(...)`. Si l'utilisateur n'existe pas, on ne vérifie rien.
+
+**Quelle méthode compare la saisie à l'empreinte ?** `EloquentUserProvider::validateCredentials()` récupère le mot de passe saisi (`$credentials['password']`) et l'empreinte de l'utilisateur (`$user->getAuthPassword()`), puis fait **`$this->hasher->check($plain, $hashed)`**. C'est le `Hash::check` que j'avais utilisé dans Tinker.
+
+**Que fait `attempt()` quand les identifiants sont bons ?** Elle appelle `rehashPasswordIfRequired()` (si l'algorithme de hachage a changé, l'empreinte est refaite), puis **`$this->login($user, $remember)`** : `login()` appelle `updateSession()`, qui range l'id de l'utilisateur dans la session (c'est ce qui permet ensuite à `Auth::user()` de me retrouver), et mémorise un hash du mot de passe. Si `remember` est coché, elle crée aussi le cookie « se souvenir de moi ». Elle renvoie `true`. Si les identifiants sont faux, elle déclenche l'événement d'échec et renvoie `false`, et `LoginRequest` lance alors l'erreur de validation sur `email`.
+
+### C3 — Où la valeur liée quitte-t-elle le SQL ?
+
+**Chemin suivi :** `Illuminate/Database/Connection.php` → `select()` → `prepare()` puis `bindValues()` (avec `prepareBindings()`).
+
+**À quel moment le SQL est-il envoyé, et à quel moment les valeurs ?** Dans `select()` :
+1. `$this->getPdoForSelect($useReadPdo)->prepare($query)` : le **texte SQL, avec ses `?`**, est envoyé en premier à la base, qui le compile. À ce stade, aucune valeur n'est connue.
+2. `$this->bindValues($statement, $this->prepareBindings($bindings))` : les valeurs sont attachées **ensuite**, une par une, avec `$statement->bindValue($key + 1, $value, <type>)`. Le type est choisi par un `match` : entier → `PDO::PARAM_INT`, sinon texte → `PDO::PARAM_STR`.
+3. `$statement->execute()` envoie alors les valeurs, puis `fetchAll()` récupère les lignes.
+
+**Quelle classe PHP (pas Laravel) fait le travail ?** C'est **`PDO`** et sa classe **`PDOStatement`** (`prepare()`, `bindValue()`, `execute()`), l'extension PHP d'accès aux bases de données.
+
+**Pourquoi une apostrophe dans la valeur ne peut-elle plus fermer la chaîne SQL ?** Parce que le SQL est déjà compilé (étape 1) quand la valeur arrive : la base sait que le `?` est un **emplacement de donnée**, et la valeur ne peut pas changer la structure de la requête. Un `'` dans la valeur reste un simple caractère du texte recherché. Laravel renforce cela dans `Database/Connectors/Connector.php` avec `PDO::ATTR_EMULATE_PREPARES => false` : la préparation est faite par la base elle-même, pas simulée par PHP en recollant des morceaux de texte. C'est ce que j'ai vu en A8 : la même URL d'attaque (`' UNION SELECT ... FROM users -- x`) renvoyait les comptes avec la concaténation, et `[]` avec le `?`.
