@@ -26,7 +26,10 @@ class GameController extends Controller
             ->paginate(9)
             ->withQueryString();
 
+        $wishlistIds = $request->user()?->wishlist()->pluck('games.id')->all() ?? [];
+
         return view('home', [
+            'wishlistIds' => $wishlistIds,
             'games' => $games,
             'categories' => Category::withCount('games')->get(),
             'featured' => $featured,

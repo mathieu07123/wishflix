@@ -105,7 +105,16 @@
                       >
                         Details
                       </a>
-                      <button class="btn btn-sm btn-outline">Wishlist</button>
+                      @auth
+                        @if (in_array($game->id, $wishlistIds))
+                          <span class="badge badge-success badge-sm">Dans ma wishlist</span>
+                        @else
+                          <form method="POST" action="{{ route('wishlist.store', $game) }}">
+                            @csrf
+                            <button type="submit" class="btn btn-sm btn-outline">Ajouter</button>
+                          </form>
+                        @endif
+                      @endauth
                     </div>
                   </div>
                 </article>
@@ -227,7 +236,16 @@
                       >
                         Details
                       </a>
-                      <button class="btn btn-sm btn-outline">Wishlist</button>
+                      @auth
+                        @if (in_array($game->id, $wishlistIds))
+                          <span class="badge badge-success badge-sm">Dans ma wishlist</span>
+                        @else
+                          <form method="POST" action="{{ route('wishlist.store', $game) }}">
+                            @csrf
+                            <button type="submit" class="btn btn-sm btn-outline">Ajouter</button>
+                          </form>
+                        @endif
+                      @endauth
                     </div>
                   </div>
                 </article>

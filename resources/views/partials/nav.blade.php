@@ -14,7 +14,9 @@
     <a class="wishflix-shell__link" href="/"> Accueil </a>
     <a class="wishflix-shell__link" href="{{ route('wishlist') }}">
       Wishlist
-      <span class="badge badge-secondary badge-sm">3</span>
+      @auth
+        <span class="badge badge-secondary badge-sm">{{ Auth::user()->wishlist()->count() }}</span>
+      @endauth
     </a>
     @can('admin')
       <a href="{{ route('games.create') }}" class="btn btn-sm btn-primary btn-outline">Nouveau jeu</a>
